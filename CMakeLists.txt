@@ -10,6 +10,8 @@ string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" GEOARROW_BASE_VERSION
              "${GEOARROW_VERSION}")
 project(geoarrow VERSION "${GEOARROW_BASE_VERSION}")
 
+include(GNUInstallDirs)
+
 set(GEOARROW_VERSION_MAJOR "${geoarrow_VERSION_MAJOR}")
 set(GEOARROW_VERSION_MINOR "${geoarrow_VERSION_MINOR}")
 set(GEOARROW_VERSION_PATCH "${geoarrow_VERSION_PATCH}")
@@ -210,8 +212,10 @@ endif()
 
 if(TARGET geoarrow)
   install(TARGETS geoarrow
-          DESTINATION lib
-          EXPORT geoarrow-exports)
+          EXPORT geoarrow-exports
+          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+          LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+          ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
   if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
@@ -424,7 +428,6 @@ if(TARGET geoarrow)
 
   # Generate package files for the build and install trees.
   include(CMakePackageConfigHelpers)
-  include(GNUInstallDirs)
 
   foreach(tree_type BUILD INSTALL)
     if(tree_type STREQUAL "BUILD")
