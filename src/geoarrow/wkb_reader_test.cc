@@ -134,8 +134,8 @@ TEST(WKBReaderTest, WKBReaderTestPointEWKB) {
        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x24, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
        0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x3f});
 
-  // These two have embedded SRID values (which the this parser understands but
-  // skips since there's no place to put that information)
+  // These two have embedded SRID values (which this parser understands but
+  // doesn't include in the geometry)
   std::vector<uint8_t> point_s({0x01, 0x01, 0x00, 0x00, 0x20, 0xc7, 0x00, 0x00, 0x00,
                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3e, 0x40, 0x00,
                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x24, 0x40});
@@ -150,6 +150,52 @@ TEST(WKBReaderTest, WKBReaderTestPointEWKB) {
   EXPECT_EQ(tester.AsWKT(point_zm), "POINT ZM (30 10 2 1)");
   EXPECT_EQ(tester.AsWKT(point_s), "POINT (30 10)");
   EXPECT_EQ(tester.AsWKT(point_zms), "POINT ZM (30 10 12 14)");
+}
+
+TEST(WKBReaderTest, WKBReaderTestReadSRID) {
+  // SRID=4326;POINT (30 10) in both byte orders
+  std::vector<uint8_t> point_le({0x01, 0x01, 0x00, 0x00, 0x20, 0xe6, 0x10, 0x00, 0x00,
+                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3e, 0x40, 0x00,
+                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x24, 0x40});
+  std::vector<uint8_t> point_be({0x00, 0x20, 0x00, 0x00, 0x01, 0x00, 0x00, 0x10, 0xe6,
+                                 0x40, 0x3e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+                                 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+  // GEOMETRYCOLLECTION (POINT (30 10)) without an SRID or with SRID=3857, where the
+  // child has SRID=4326
+  std::vector<uint8_t> collection({0x01, 0x07, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00});
+  std::vector<uint8_t> collection_srid(
+      {0x01, 0x07, 0x00, 0x00, 0x20, 0x11, 0x0f, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00});
+  collection.insert(collection.end(), point_le.begin(), point_le.end());
+  collection_srid.insert(collection_srid.end(), point_le.begin(), point_le.end());
+
+  struct GeoArrowWKBReader reader;
+  ASSERT_EQ(GeoArrowWKBReaderInit(&reader), GEOARROW_OK);
+
+  uint32_t srid = 1234;
+  EXPECT_EQ(GeoArrowWKBReaderReadSRID(&reader, &srid), EINVAL);
+
+  // An SRID must not be carried over to the next geometry
+  struct GeoArrowGeometryView geometry;
+  std::vector<std::pair<std::vector<uint8_t>, uint32_t>> cases = {
+      {point_le, 4326}, {collection, 0}, {point_be, 4326}, {collection_srid, 3857}};
+  for (const auto& item : cases) {
+    SCOPED_TRACE(item.second);
+    ASSERT_EQ(GeoArrowWKBReaderRead(
+                  &reader, {item.first.data(), static_cast<int64_t>(item.first.size())},
+                  &geometry, nullptr),
+              GEOARROW_OK);
+    ASSERT_EQ(GeoArrowWKBReaderReadSRID(&reader, &srid), GEOARROW_OK);
+    EXPECT_EQ(srid, item.second);
+  }
+
+  // Truncated after the SRID
+  srid = 1234;
+  ASSERT_EQ(GeoArrowWKBReaderRead(&reader, {point_le.data(), 9}, &geometry, nullptr),
+            EINVAL);
+  EXPECT_EQ(GeoArrowWKBReaderReadSRID(&reader, &srid), EINVAL);
+  EXPECT_EQ(srid, 1234);
+
+  GeoArrowWKBReaderReset(&reader);
 }
 
 TEST(WKBReaderTest, WKBReaderTestLinestring) {
