@@ -19,6 +19,8 @@ struct WKBReaderPrivate {
   const uint8_t* data0;
   int need_swapping;
   int coords_need_swapping;
+  int has_geometry;
+  uint32_t srid;
   struct GeoArrowGeometry geom;
 };
 
@@ -106,11 +108,15 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
   }
 
   if (geometry_type & EWKB_SRID_BIT) {
-    // We ignore this because it's hard to work around if a user somehow
+    // We don't fail here because it's hard to work around if a user somehow
     // has embedded srid but still wants the data and doesn't have another way
-    // to convert
+    // to convert. The SRID of the outer geometry is available from
+    // GeoArrowWKBReaderReadSRID().
     uint32_t embedded_srid;
     NANOARROW_RETURN_NOT_OK(WKBReaderReadUInt32(s, &embedded_srid, error));
+    if (node->level == 0) {
+      s->srid = embedded_srid;
+    }
   }
 
   geometry_type = geometry_type & 0x0000ffff;
@@ -224,6 +230,8 @@ GeoArrowErrorCode GeoArrowWKBReaderInit(struct GeoArrowWKBReader* reader) {
   s->size_bytes = 0;
   s->need_swapping = 0;
   s->coords_need_swapping = 0;
+  s->has_geometry = 0;
+  s->srid = 0;
 
   GeoArrowErrorCode result = GeoArrowGeometryInit(&s->geom);
   if (result != GEOARROW_OK) {
@@ -259,6 +267,8 @@ GeoArrowErrorCode GeoArrowWKBReaderRead(struct GeoArrowWKBReader* reader,
   s->data = src.data;
   s->size_bytes = src.size_bytes;
   s->coords_need_swapping = 0;
+  s->has_geometry = 0;
+  s->srid = 0;
 
   // Reset the nodes list
   GEOARROW_RETURN_NOT_OK(GeoArrowGeometryResizeNodesInline(&s->geom, 0));
@@ -303,5 +313,17 @@ GeoArrowErrorCode GeoArrowWKBReaderRead(struct GeoArrowWKBReader* reader,
 
   // Populate output on success
   *out = GeoArrowGeometryAsView(&s->geom);
+  s->has_geometry = 1;
+  return GEOARROW_OK;
+}
+
+GeoArrowErrorCode GeoArrowWKBReaderReadSRID(struct GeoArrowWKBReader* reader,
+                                            uint32_t* srid_out) {
+  struct WKBReaderPrivate* s = (struct WKBReaderPrivate*)reader->private_data;
+  if (!s->has_geometry) {
+    return EINVAL;
+  }
+
+  *srid_out = s->srid;
   return GEOARROW_OK;
 }
