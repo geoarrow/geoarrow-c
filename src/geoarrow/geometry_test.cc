@@ -1,4 +1,6 @@
 
+#include <cmath>
+
 #include <gtest/gtest.h>
 
 #include "geoarrow/geoarrow.h"
@@ -325,6 +327,46 @@ TEST(GeometryTest, WriteSequenceLargeSize) {
   // Sizing a sequence must not overflow before allocating the copy buffer.
   EXPECT_EQ(GeoArrowGeometryNodeWriteSequence(&node, nullptr, 0),
             int64_t{0x40000000} * 4 * 8);
+}
+
+TEST(GeometryTest, SwappedEndianStridedSequence) {
+  double values[] = {1, 2, 3, 4};
+  uint64_t swapped[4];
+  for (int i = 0; i < 4; i++) {
+    uint64_t bits;
+    memcpy(&bits, values + i, sizeof(bits));
+    swapped[i] = GEOARROW_BSWAP64(bits);
+  }
+
+  GeoArrowGeometryNode node = {};
+  node.geometry_type = GEOARROW_GEOMETRY_TYPE_LINESTRING;
+  node.dimensions = GEOARROW_DIMENSIONS_XY;
+  node.size = 2;
+  node.flags = GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN;
+  node.coords[0] = reinterpret_cast<const uint8_t*>(swapped + 2);
+  node.coords[1] = reinterpret_cast<const uint8_t*>(swapped + 3);
+  node.coord_stride[0] = -2 * static_cast<int32_t>(sizeof(double));
+  node.coord_stride[1] = -2 * static_cast<int32_t>(sizeof(double));
+
+  EXPECT_DOUBLE_EQ(GeoArrowGeometryNodeReadDouble(&node, 0, 0), 3);
+  double copied[4] = {};
+  EXPECT_EQ(GeoArrowGeometryNodeWriteSequence(&node, reinterpret_cast<uint8_t*>(copied),
+                                              sizeof(copied)),
+            sizeof(copied));
+  EXPECT_EQ(std::vector<double>(copied, copied + 4), (std::vector<double>{3, 4, 1, 2}));
+
+  double x[2] = {}, y[2] = {}, m[2] = {};
+  uint8_t* out[] = {reinterpret_cast<uint8_t*>(x), reinterpret_cast<uint8_t*>(y),
+                    reinterpret_cast<uint8_t*>(m)};
+  int32_t strides[] = {sizeof(double), sizeof(double), sizeof(double)};
+  GeoArrowGeometryViewCopyCoordsGeneric({&node, 1}, out, strides,
+                                        GEOARROW_DIMENSIONS_XYM);
+  EXPECT_EQ(x[0], 3);
+  EXPECT_EQ(x[1], 1);
+  EXPECT_EQ(y[0], 4);
+  EXPECT_EQ(y[1], 2);
+  EXPECT_TRUE(std::isnan(m[0]));
+  EXPECT_TRUE(std::isnan(m[1]));
 }
 
 TEST(GeometryTest, CopyCoordsReusesStorage) {

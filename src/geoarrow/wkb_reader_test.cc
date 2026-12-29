@@ -375,20 +375,17 @@ void AppendWKBCoords(std::vector<uint8_t>* out, const std::vector<double>& coord
 }
 
 double ReadNodeCoord(const GeoArrowGeometryNode& node, uint32_t coord, int dimension) {
-  double value;
-  memcpy(&value, node.coords[dimension] + coord * node.coord_stride[dimension],
-         sizeof(value));
-  return value;
+  return GeoArrowGeometryNodeReadDouble(&node, coord, dimension);
 }
 
 }  // namespace
 
-TEST(WKBReaderTest, NativeEndianCoordinatesAndReaderReuse) {
+TEST(WKBReaderTest, EndianFlagsAndReaderReuse) {
   GeoArrowWKBReader reader;
   ASSERT_EQ(GeoArrowWKBReaderInit(&reader), GEOARROW_OK);
   GeoArrowGeometryView geom;
   const GeoArrowGeometryNode* previous_root = nullptr;
-  // Alternate byte order and grow/shrink the copied coordinate buffer on one reader.
+  // Alternate byte order and sequence sizes on one reader.
   for (uint32_t count : {1, 200, 2}) {
     for (uint32_t type : {2, 1002, 2002, 3002}) {
       int dims = type == 2 ? 2 : (type == 3002 ? 4 : 3);
@@ -409,18 +406,16 @@ TEST(WKBReaderTest, NativeEndianCoordinatesAndReaderReuse) {
                                   &geom, nullptr),
             GEOARROW_OK);
         ASSERT_EQ(geom.size_nodes, 1);
-        // Both zero-copy and converted reads reuse the same nodes.
+        // All reads reuse the same nodes and reference the WKB coordinates.
         if (previous_root != nullptr) {
           EXPECT_EQ(geom.root, previous_root);
         }
         previous_root = geom.root;
-        EXPECT_EQ(geom.root->flags, 0);
+        EXPECT_EQ(geom.root->flags, endian == GEOARROW_NATIVE_ENDIAN
+                                        ? 0
+                                        : GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN);
         EXPECT_EQ(geom.root->size, count);
-        if (endian == GEOARROW_NATIVE_ENDIAN) {
-          EXPECT_EQ(geom.root->coords[0], wkb.data() + 9);
-        } else {
-          EXPECT_NE(geom.root->coords[0], wkb.data() + 9);
-        }
+        EXPECT_EQ(geom.root->coords[0], wkb.data() + 9);
         for (uint32_t i = 0; i < count; i++) {
           for (int j = 0; j < dims; j++) {
             EXPECT_DOUBLE_EQ(ReadNodeCoord(*geom.root, i, j), i * 10.0 + j + 0.25);
@@ -472,7 +467,12 @@ TEST(WKBReaderTest, MixedEndianNestedCollection) {
                               &geom, nullptr),
         GEOARROW_OK);
     ASSERT_EQ(geom.size_nodes, 8);
-    for (int64_t i = 0; i < geom.size_nodes; i++) EXPECT_EQ(geom.root[i].flags, 0);
+    EXPECT_EQ(geom.root[1].flags, other == GEOARROW_NATIVE_ENDIAN
+                                      ? 0
+                                      : GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN);
+    EXPECT_EQ(geom.root[6].flags, endian == GEOARROW_NATIVE_ENDIAN
+                                      ? 0
+                                      : GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN);
     EXPECT_DOUBLE_EQ(ReadNodeCoord(geom.root[1], 0, 0), 1);
     EXPECT_DOUBLE_EQ(ReadNodeCoord(geom.root[4], 1, 0), 4);
     EXPECT_DOUBLE_EQ(ReadNodeCoord(geom.root[6], 0, 1), 4);
@@ -483,6 +483,7 @@ TEST(WKBReaderTest, MixedEndianNestedCollection) {
     }
     EXPECT_EQ(wkb, original);
     ASSERT_EQ(GeoArrowGeometryDeepCopy(geom, &saved), GEOARROW_OK);
+    for (int64_t i = 0; i < saved.size_nodes; i++) EXPECT_EQ(saved.root[i].flags, 0);
     WKXTester tester;
     EXPECT_EQ(tester.AsWKT(saved),
               "GEOMETRYCOLLECTION (POINT (1 2), GEOMETRYCOLLECTION (POLYGON ((0 0, 4 0, "
@@ -515,7 +516,7 @@ TEST(WKBReaderTest, OppositeEndianEmptyGeometries) {
         GeoArrowWKBReaderRead(&reader, {wkb.data(), static_cast<int64_t>(wkb.size())},
                               &geom, nullptr),
         GEOARROW_OK);
-    EXPECT_EQ(geom.root->flags, 0);
+    EXPECT_EQ(geom.root->flags, type == 1 ? GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN : 0);
     for (int j = 0; j < 4; j++) {
       EXPECT_TRUE(std::isnan(ReadNodeCoord(*geom.root, 0, j)));
     }

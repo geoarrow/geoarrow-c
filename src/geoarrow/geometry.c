@@ -144,6 +144,7 @@ GeoArrowErrorCode GeoArrowGeometryCopyCoords(struct GeoArrowGeometry* geom) {
         n_values = _GeoArrowkNumDimensions[node->dimensions];
         bytes_written =
             GeoArrowGeometryNodeWriteSequence(node, coords_buf, coords_buf_size);
+        node->flags &= (uint8_t)~GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN;
 
         for (int j = 0; j < n_values; j++) {
           node->coords[j] = coords_buf + (j * sizeof(double));
@@ -496,15 +497,17 @@ void GeoArrowGeometryInitVisitor(struct GeoArrowGeometry* geom,
 static GeoArrowErrorCode GeoArrowGeometryVisitSequence(
     const struct GeoArrowGeometryNode* node, struct GeoArrowVisitor* v) {
   double coords[COORD_CACHE_SIZE_ELEMENTS];
-  struct GeoArrowCoordView coord_view;
-  coord_view.n_values = _GeoArrowkNumDimensions[node->dimensions];
-  for (int i = 0; i < coord_view.n_values; i++) {
-    coord_view.values[i] = coords + i;
-    coord_view.coords_stride = coord_view.n_values;
-  }
-
+  struct GeoArrowCoordView coord_view = {{coords, coords + 1, coords + 2, coords + 3},
+                                         0,
+                                         _GeoArrowkNumDimensions[node->dimensions],
+                                         0};
+  coord_view.coords_stride = coord_view.n_values;
   int32_t chunk_size = COORD_CACHE_SIZE_ELEMENTS / coord_view.n_values;
-  coord_view.n_coords = chunk_size;
+  if (node->size <= (uint32_t)chunk_size) {
+    coord_view.n_coords = node->size;
+    GeoArrowGeometryNodeWriteSequence(node, (uint8_t*)coords, sizeof(coords));
+    return v->coords(v, &coord_view);
+  }
 
   // Process full chunks
   int64_t n_coords = node->size;
