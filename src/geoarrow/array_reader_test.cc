@@ -283,8 +283,8 @@ TEST(ArrayReaderTest, VisitOppositeEndianWKB) {
     } context{&writer, static_cast<const uint8_t*>(array.buffers[2]) + 5};
     auto append = [](GeoArrowGeometryView geom, void* data, GeoArrowError* error) {
       auto ctx = static_cast<Context*>(data);
-      EXPECT_NE(geom.root->coords[0], ctx->coords);
-      EXPECT_EQ(geom.root->flags, 0);
+      EXPECT_EQ(geom.root->coords[0], ctx->coords);
+      EXPECT_EQ(geom.root->flags, GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN);
       return GeoArrowArrayWriterAppend(ctx->writer, geom, error);
     };
     ASSERT_EQ(GeoArrowArrayReaderVisitGeometry(&reader, 0, 1, append, &context, nullptr),

@@ -133,12 +133,6 @@ static inline int WKTWriterCoordIsEmptyPoint(const struct GeoArrowCoordView* coo
   return 1;
 }
 
-static inline double WKTWriterReadDouble(const uint8_t* src) {
-  double value;
-  memcpy(&value, src, sizeof(value));
-  return value;
-}
-
 static inline int WKTWriterNodeIsEmptyPoint(const struct GeoArrowGeometryNode* node) {
   int n_values = _GeoArrowkNumDimensions[node->dimensions];
   if (node->geometry_type != GEOARROW_GEOMETRY_TYPE_POINT || node->size != 1 ||
@@ -147,7 +141,7 @@ static inline int WKTWriterNodeIsEmptyPoint(const struct GeoArrowGeometryNode* n
   }
 
   for (int j = 0; j < n_values; j++) {
-    double value = WKTWriterReadDouble(node->coords[j]);
+    double value = GeoArrowGeometryNodeReadDouble(node, 0, j);
     if (!isnan(value)) {
       return 0;
     }
@@ -368,18 +362,40 @@ static GeoArrowErrorCode GeoArrowWKTWriterAppendValidity(struct GeoArrowWKTWrite
   return GEOARROW_OK;
 }
 
-static inline void GeoArrowWKTWriterAppendCoordUnsafe(
-    struct WKTWriterPrivate* private_data, const uint8_t** cursor, const int32_t* strides,
+static inline void GeoArrowWKTWriterAppendCoordNativeUnsafe(
+    struct WKTWriterPrivate* private_data, const uint8_t** cursor, const int32_t* stride,
     int n_values) {
-  double value = WKTWriterReadDouble(cursor[0]);
+  double value;
+  memcpy(&value, cursor[0], sizeof(value));
   WKTWriterWriteDoubleUnsafe(private_data, value);
-  cursor[0] += strides[0];
+  cursor[0] += stride[0];
 
   for (int j = 1; j < n_values; j++) {
     ArrowBufferAppendUnsafe(&private_data->values, " ", 1);
-    value = WKTWriterReadDouble(cursor[j]);
+    memcpy(&value, cursor[j], sizeof(value));
     WKTWriterWriteDoubleUnsafe(private_data, value);
-    cursor[j] += strides[j];
+    cursor[j] += stride[j];
+  }
+}
+
+static inline void GeoArrowWKTWriterAppendCoordSwappedUnsafe(
+    struct WKTWriterPrivate* private_data, const uint8_t** cursor, const int32_t* stride,
+    int n_values) {
+  uint64_t bits;
+  double value;
+  memcpy(&bits, cursor[0], sizeof(bits));
+  bits = GEOARROW_BSWAP64(bits);
+  memcpy(&value, &bits, sizeof(value));
+  WKTWriterWriteDoubleUnsafe(private_data, value);
+  cursor[0] += stride[0];
+
+  for (int j = 1; j < n_values; j++) {
+    ArrowBufferAppendUnsafe(&private_data->values, " ", 1);
+    memcpy(&bits, cursor[j], sizeof(bits));
+    bits = GEOARROW_BSWAP64(bits);
+    memcpy(&value, &bits, sizeof(value));
+    WKTWriterWriteDoubleUnsafe(private_data, value);
+    cursor[j] += stride[j];
   }
 }
 
@@ -388,20 +404,26 @@ static GeoArrowErrorCode GeoArrowWKTWriterAppendCoordsUnsafe(
     int n_values) {
   const uint8_t* cursor[4];
   memcpy(cursor, node->coords, sizeof(cursor));
+  const int32_t* stride = node->coord_stride;
 
-  int32_t stride[4];
-  memcpy(stride, node->coord_stride, sizeof(stride));
-
-  // Append the first coord
-  GEOARROW_RETURN_NOT_OK(WKTWriterReserveOneCoord(private_data, n_values));
-  GeoArrowWKTWriterAppendCoordUnsafe(private_data, cursor, stride, n_values);
-
-  // Append the rest of the coords
-  for (uint32_t i = 1; i < node->size; i++) {
-    GEOARROW_RETURN_NOT_OK(WKTWriterCheckElementOutputSize(private_data));
+  if (node->flags & GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN) {
     GEOARROW_RETURN_NOT_OK(WKTWriterReserveOneCoord(private_data, n_values));
-    ArrowBufferAppendUnsafe(&private_data->values, ", ", 2);
-    GeoArrowWKTWriterAppendCoordUnsafe(private_data, cursor, stride, n_values);
+    GeoArrowWKTWriterAppendCoordSwappedUnsafe(private_data, cursor, stride, n_values);
+    for (uint32_t i = 1; i < node->size; i++) {
+      GEOARROW_RETURN_NOT_OK(WKTWriterCheckElementOutputSize(private_data));
+      GEOARROW_RETURN_NOT_OK(WKTWriterReserveOneCoord(private_data, n_values));
+      ArrowBufferAppendUnsafe(&private_data->values, ", ", 2);
+      GeoArrowWKTWriterAppendCoordSwappedUnsafe(private_data, cursor, stride, n_values);
+    }
+  } else {
+    GEOARROW_RETURN_NOT_OK(WKTWriterReserveOneCoord(private_data, n_values));
+    GeoArrowWKTWriterAppendCoordNativeUnsafe(private_data, cursor, stride, n_values);
+    for (uint32_t i = 1; i < node->size; i++) {
+      GEOARROW_RETURN_NOT_OK(WKTWriterCheckElementOutputSize(private_data));
+      GEOARROW_RETURN_NOT_OK(WKTWriterReserveOneCoord(private_data, n_values));
+      ArrowBufferAppendUnsafe(&private_data->values, ", ", 2);
+      GeoArrowWKTWriterAppendCoordNativeUnsafe(private_data, cursor, stride, n_values);
+    }
   }
 
   return GEOARROW_OK;
@@ -430,8 +452,6 @@ static GeoArrowErrorCode GeoArrowWKTWriterAppendSequenceOrEmpty(
 static GeoArrowErrorCode GeoArrowWKTWriterAppendFlatMultipoint(
     struct WKTWriterPrivate* private_data, const struct GeoArrowGeometryNode* node,
     const struct GeoArrowGeometryNode** node_iter) {
-  int32_t stride[4] = {0, 0, 0, 0};
-
   GEOARROW_RETURN_NOT_OK(WKTWriterWrite(private_data, "("));
 
   for (uint32_t i = 0; i < node->size; i++) {
@@ -446,11 +466,17 @@ static GeoArrowErrorCode GeoArrowWKTWriterAppendFlatMultipoint(
       GEOARROW_RETURN_NOT_OK(WKTWriterWrite(private_data, "EMPTY"));
     } else {
       int n_values = _GeoArrowkNumDimensions[child_node->dimensions];
-      const uint8_t* cursor[4];
       GEOARROW_RETURN_NOT_OK(
           WKTWriterReserveCoords(private_data, child_node->size, n_values));
+      const uint8_t* cursor[4];
       memcpy(cursor, child_node->coords, sizeof(cursor));
-      GeoArrowWKTWriterAppendCoordUnsafe(private_data, cursor, stride, n_values);
+      if (child_node->flags & GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN) {
+        GeoArrowWKTWriterAppendCoordSwappedUnsafe(private_data, cursor,
+                                                  child_node->coord_stride, n_values);
+      } else {
+        GeoArrowWKTWriterAppendCoordNativeUnsafe(private_data, cursor,
+                                                 child_node->coord_stride, n_values);
+      }
     }
   }
 
