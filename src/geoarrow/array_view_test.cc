@@ -57,6 +57,7 @@ static void CheckArrayViewGeometries(const struct GeoArrowArrayView* array_view,
       EXPECT_EQ(geom.size_nodes, 1);
       EXPECT_EQ(geom.root->geometry_type, GEOARROW_GEOMETRY_TYPE_GEOMETRY);
       EXPECT_EQ(geom.root->size, 0);
+      EXPECT_EQ(geom.root->flags, 0);
     } else {
       EXPECT_EQ(tester.AsWKT(geom), expected[i]);
       EXPECT_EQ(tester.AsWKTUsingVisitor(geom), expected[i]);
@@ -66,12 +67,12 @@ static void CheckArrayViewGeometries(const struct GeoArrowArrayView* array_view,
         EXPECT_EQ(geom.root[n].level, parsed.root[n].level);
         EXPECT_EQ(geom.root[n].geometry_type, parsed.root[n].geometry_type);
         EXPECT_EQ(geom.root[n].dimensions, parsed.root[n].dimensions);
+        EXPECT_EQ(geom.root[n].flags, parsed.root[n].flags);
       }
     }
 
     for (int64_t n = 0; n < geom.size_nodes; n++) {
       const auto& node = geom.root[n];
-      EXPECT_EQ(node.flags, 0);
       EXPECT_EQ(node.user_data, nullptr);
       for (int j = 0; j < 4; j++) {
         ASSERT_NE(node.coords[j], nullptr);

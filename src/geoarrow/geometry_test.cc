@@ -130,14 +130,25 @@ TEST(GeometryTest, GeometryTestSetBox) {
   ASSERT_EQ(GeoArrowGeometryInit(&geom), GEOARROW_OK);
 
   ASSERT_EQ(GeoArrowGeometrySetBox(&geom, 1, 2, 3, 4), GEOARROW_OK);
+  ASSERT_EQ(geom.size_nodes, 2);
+  EXPECT_EQ(geom.root[0].flags, 0);
+  EXPECT_EQ(geom.root[1].flags, GEOARROW_GEOMETRY_NODE_FLAG_SHELL);
   EXPECT_EQ(tester.AsWKT(geom), "POLYGON ((1 2, 3 2, 3 4, 1 4, 1 2))");
 
   ASSERT_EQ(GeoArrowGeometrySetBox(&geom, 170, -10, -170, 20), GEOARROW_OK);
+  ASSERT_EQ(geom.size_nodes, 5);
+  EXPECT_EQ(geom.root[0].flags, 0);
+  EXPECT_EQ(geom.root[1].flags, 0);
+  EXPECT_EQ(geom.root[2].flags, GEOARROW_GEOMETRY_NODE_FLAG_SHELL);
+  EXPECT_EQ(geom.root[3].flags, 0);
+  EXPECT_EQ(geom.root[4].flags, GEOARROW_GEOMETRY_NODE_FLAG_SHELL);
   EXPECT_EQ(tester.AsWKT(geom),
             "MULTIPOLYGON (((170 -10, inf -10, inf 20, 170 20, 170 -10)), "
             "((-inf -10, -170 -10, -170 20, -inf 20, -inf -10)))");
 
   ASSERT_EQ(GeoArrowGeometrySetBox(&geom, 1, 4, 3, 2), GEOARROW_OK);
+  ASSERT_EQ(geom.size_nodes, 1);
+  EXPECT_EQ(geom.root[0].flags, 0);
   EXPECT_EQ(tester.AsWKT(geom), "POLYGON EMPTY");
 
   GeoArrowGeometryReset(&geom);

@@ -425,6 +425,34 @@ TEST(WKTReaderTest, WKTReaderTestGeometrycollection) {
   EXPECT_WKT_ROUNDTRIP(tester, "GEOMETRYCOLLECTION ZM (POINT ZM (1 2 3 4))");
 }
 
+TEST(WKTReaderTest, PolygonRingFlags) {
+  WKXTester tester;
+  const uint8_t shell = GEOARROW_GEOMETRY_NODE_FLAG_SHELL;
+  const uint8_t hole = GEOARROW_GEOMETRY_NODE_FLAG_HOLE;
+  const std::string ring = "(0 0, 4 0, 0 4, 0 0)";
+  const std::vector<std::pair<std::string, std::vector<uint8_t>>> cases = {
+      {"POINT EMPTY", {0}},
+      {"LINESTRING " + ring, {0}},
+      {"MULTILINESTRING (" + ring + ", " + ring + ")", {0, 0, 0}},
+      {"POLYGON EMPTY", {0}},
+      {"POLYGON (EMPTY, EMPTY)", {0, shell, hole}},
+      {"POLYGON (" + ring + ", " + ring + ", EMPTY)", {0, shell, hole, hole}},
+      {"MULTIPOLYGON (EMPTY, (EMPTY, " + ring + ", EMPTY), (" + ring + ", " + ring + "))",
+       {0, 0, 0, shell, hole, hole, 0, shell, hole}},
+      {"GEOMETRYCOLLECTION (POLYGON (" + ring + ", " + ring +
+           "), GEOMETRYCOLLECTION (LINESTRING " + ring + ", POLYGON (EMPTY, " + ring +
+           ")), POLYGON EMPTY)",
+       {0, 0, shell, hole, 0, 0, 0, shell, hole, 0}}};
+  for (const auto& test_case : cases) {
+    SCOPED_TRACE(test_case.first);
+    const auto& geom = tester.AsGeometry(test_case.first);
+    ASSERT_EQ(geom.size_nodes, static_cast<int64_t>(test_case.second.size()));
+    for (int64_t i = 0; i < geom.size_nodes; i++) {
+      EXPECT_EQ(geom.root[i].flags, test_case.second[i]);
+    }
+  }
+}
+
 TEST(WKTReaderTest, WKTReaderTestManyCoordinates) {
   // The reader uses an internal coordinate buffer of 64 coordinates; however,
   // none of the above tests have enough coordinates to run into a situation
