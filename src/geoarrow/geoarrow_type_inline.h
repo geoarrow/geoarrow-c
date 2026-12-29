@@ -479,6 +479,22 @@ static inline double GeoArrowGeometryNodeReadDouble(
   return value;
 }
 
+// Pass a constant width so the compiler can unroll the inner loop.
+static inline void GeoArrowGeometryNodeWriteNative(
+    const struct GeoArrowGeometryNode* node, uint32_t width, uint8_t* dst) {
+  const uint8_t* src[4];
+  int32_t strides[4];
+  memcpy(src, node->coords, sizeof(src));
+  memcpy(strides, node->coord_stride, sizeof(strides));
+  uint32_t count = node->size;
+  for (uint32_t i = 0; i < count; ++i) {
+    for (uint32_t j = 0; j < width; ++j) {
+      memcpy(dst, src[j] + (int64_t)i * strides[j], sizeof(double));
+      dst += sizeof(double);
+    }
+  }
+}
+
 /// \brief Copy a GeoArrowGeometryNode representing a sequence to interleaved coordinates
 /// \ingroup geoarrow-geometry
 static inline int64_t GeoArrowGeometryNodeWriteSequence(
@@ -490,10 +506,10 @@ static inline int64_t GeoArrowGeometryNodeWriteSequence(
     return bytes_required;
   }
 
-  const uint8_t* src[4];
-  memcpy(src, node->coords, sizeof(src));
-
   if (node->flags & GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN) {
+    const uint8_t* src[4];
+    memcpy(src, node->coords, sizeof(src));
+
     for (uint32_t i = 0; i < n_coords; i++) {
       for (uint32_t j = 0; j < n_values; j++) {
         uint64_t bits;
@@ -505,12 +521,16 @@ static inline int64_t GeoArrowGeometryNodeWriteSequence(
       }
     }
   } else {
-    for (uint32_t i = 0; i < n_coords; i++) {
-      for (uint32_t j = 0; j < n_values; j++) {
-        memcpy(dst, src[j], sizeof(double));
-        dst += sizeof(double);
-        src[j] += node->coord_stride[j];
-      }
+    switch (n_values) {
+      case 2:
+        GeoArrowGeometryNodeWriteNative(node, 2, dst);
+        break;
+      case 3:
+        GeoArrowGeometryNodeWriteNative(node, 3, dst);
+        break;
+      case 4:
+        GeoArrowGeometryNodeWriteNative(node, 4, dst);
+        break;
     }
   }
 
@@ -532,12 +552,6 @@ static inline void GeoArrowGeometryViewCopyCoordsGeneric(
 
   uint32_t out_dimensions_size = _GeoArrowkNumDimensions[out_dimensions];
 
-  const uint8_t* src[5];
-  src[0] = _GeoArrowkEmptyPointCoords;
-
-  int32_t src_strides[5];
-  src_strides[0] = 0;
-
   int64_t out_offset = 0;
 
   const struct GeoArrowGeometryNode* end = geom.root + geom.size_nodes;
@@ -545,33 +559,41 @@ static inline void GeoArrowGeometryViewCopyCoordsGeneric(
     switch (node->geometry_type) {
       case GEOARROW_GEOMETRY_TYPE_POINT:
       case GEOARROW_GEOMETRY_TYPE_LINESTRING: {
+        uint32_t count = node->size;
+        if (count == 1 &&
+            (out_dimensions == GEOARROW_DIMENSIONS_XY ||
+             out_dimensions == node->dimensions) &&
+            !(node->flags & GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN)) {
+          for (uint32_t j = 0; j < out_dimensions_size; ++j) {
+            memcpy(out[j] + out_offset * out_strides[j], node->coords[j], sizeof(double));
+          }
+          ++out_offset;
+          break;
+        }
         GeoArrowMapDimensions((enum GeoArrowDimensions)node->dimensions, out_dimensions,
                               map);
-        for (int i = 0; i < 4; ++i) {
-          src[i + 1] = node->coords[i];
-          src_strides[i + 1] = node->coord_stride[i];
-        }
-
         for (uint32_t i = 0; i < out_dimensions_size; ++i) {
-          const uint8_t* src_mapped = src[map[i] + 1];
-          int32_t src_stride_mapped = src_strides[map[i] + 1];
+          int dim = map[i];
+          const uint8_t* src_mapped =
+              dim < 0 ? _GeoArrowkEmptyPointCoords : node->coords[dim];
+          int32_t src_stride_mapped = dim < 0 ? 0 : node->coord_stride[dim];
           int32_t out_stride = out_strides[i];
-          if (map[i] >= 0 && (node->flags & GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN)) {
-            for (uint32_t j = 0; j < node->size; ++j) {
+          if (dim >= 0 && (node->flags & GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN)) {
+            for (uint32_t j = 0; j < count; ++j) {
               uint64_t bits;
               memcpy(&bits, src_mapped + (int64_t)j * src_stride_mapped, sizeof(bits));
               bits = GEOARROW_BSWAP64(bits);
               memcpy(out[i] + (out_offset + j) * out_stride, &bits, sizeof(bits));
             }
           } else {
-            for (uint32_t j = 0; j < node->size; ++j) {
+            for (uint32_t j = 0; j < count; ++j) {
               memcpy(out[i] + (out_offset + j) * out_stride,
                      src_mapped + (int64_t)j * src_stride_mapped, sizeof(double));
             }
           }
         }
 
-        out_offset += node->size;
+        out_offset += count;
         break;
       }
 
