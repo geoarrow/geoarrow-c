@@ -490,6 +490,12 @@ enum GeoArrowCrsType {
 /// \brief Coordinates in this node use the opposite byte order from the host
 #define GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN 0x01
 
+/// \brief This linestring node is the first (exterior) ring of a polygon
+#define GEOARROW_GEOMETRY_NODE_FLAG_SHELL 0x02
+
+/// \brief This linestring node is an interior ring of a polygon
+#define GEOARROW_GEOMETRY_NODE_FLAG_HOLE 0x04
+
 /// \brief Generic Geometry node representation
 ///
 /// This structure represents a generic view on a geometry, inspired by DuckDB-spatial's
@@ -569,7 +575,14 @@ struct GeoArrowGeometryNode {
   /// \brief The GeoArrowDimensions
   uint8_t dimensions;
 
-  /// \brief Coordinate byte order flags
+  /// \brief Bitwise combination of GEOARROW_GEOMETRY_NODE_FLAG_* values
+  ///
+  /// Polygon ring nodes must set exactly one of GEOARROW_GEOMETRY_NODE_FLAG_SHELL
+  /// or GEOARROW_GEOMETRY_NODE_FLAG_HOLE, including empty rings. The first ring
+  /// of each polygon is a shell and subsequent rings are holes, independent of
+  /// coordinate winding. Other nodes must not set either ring flag. The ring
+  /// flags may be combined with GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN.
+  /// All remaining bits are reserved and must be zero.
   uint8_t flags;
 
   /// \brief The recursion level

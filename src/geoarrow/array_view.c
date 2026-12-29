@@ -699,6 +699,10 @@ static void GeoArrowArrayViewSetGeometryNodes(
         struct GeoArrowArrayViewGeometryRange coords =
             GeoArrowArrayViewGeometryRangeAt(array_view, 1, range.begin + j);
         GeoArrowArrayViewSetGeometryNode(array_view, levels, 1, coords.size, node);
+        if (levels->geometry_type[0] == GEOARROW_GEOMETRY_TYPE_POLYGON) {
+          node->flags = j == 0 ? GEOARROW_GEOMETRY_NODE_FLAG_SHELL
+                               : GEOARROW_GEOMETRY_NODE_FLAG_HOLE;
+        }
         GeoArrowArrayViewSetGeometryCoords(array_view, coords.begin, node);
       }
     }
@@ -715,6 +719,8 @@ static void GeoArrowArrayViewSetGeometryNodes(
       struct GeoArrowArrayViewGeometryRange coords =
           GeoArrowArrayViewGeometryRangeAt(array_view, 2, children.begin + k);
       GeoArrowArrayViewSetGeometryNode(array_view, levels, 2, coords.size, node);
+      node->flags =
+          k == 0 ? GEOARROW_GEOMETRY_NODE_FLAG_SHELL : GEOARROW_GEOMETRY_NODE_FLAG_HOLE;
       GeoArrowArrayViewSetGeometryCoords(array_view, coords.begin, node);
     }
   }

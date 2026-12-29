@@ -244,6 +244,7 @@ static GeoArrowErrorCode GeoArrowGeometryAppendBoxPolygon(struct GeoArrowGeometr
       geom, GEOARROW_GEOMETRY_TYPE_POLYGON, level, 1, &node));
   GEOARROW_RETURN_NOT_OK(GeoArrowGeometryAppendBoxNode(
       geom, GEOARROW_GEOMETRY_TYPE_LINESTRING, level + 1, 5, &node));
+  node->flags = GEOARROW_GEOMETRY_NODE_FLAG_SHELL;
 
   double values[10] = {xmin, ymin, xmax, ymin, xmax, ymax, xmin, ymax, xmin, ymin};
   memcpy(*coords, values, sizeof(values));
@@ -277,6 +278,7 @@ GeoArrowErrorCode GeoArrowGeometrySetBox(struct GeoArrowGeometry* geom, double x
         GeoArrowGeometryAppendBoxNode(geom, GEOARROW_GEOMETRY_TYPE_POLYGON, 0, 1, &node));
     GEOARROW_RETURN_NOT_OK(GeoArrowGeometryAppendBoxNode(
         geom, GEOARROW_GEOMETRY_TYPE_LINESTRING, 1, 5, &node));
+    node->flags = GEOARROW_GEOMETRY_NODE_FLAG_SHELL;
 
     double values[10] = {xmin, ymin, xmax, ymin, xmax, ymax, xmin, ymax, xmin, ymin};
     memcpy(coords, values, sizeof(values));
@@ -367,7 +369,13 @@ static int ring_start_geometry(struct GeoArrowVisitor* v) {
   }
 
   struct GeoArrowGeometryNode* last_node = geom->root + geom->size_nodes - 1;
-  return geom_start_geometry(v, GEOARROW_GEOMETRY_TYPE_LINESTRING, last_node->dimensions);
+  uint8_t flags = last_node->geometry_type == GEOARROW_GEOMETRY_TYPE_POLYGON
+                      ? GEOARROW_GEOMETRY_NODE_FLAG_SHELL
+                      : GEOARROW_GEOMETRY_NODE_FLAG_HOLE;
+  GEOARROW_RETURN_NOT_OK(
+      geom_start_geometry(v, GEOARROW_GEOMETRY_TYPE_LINESTRING, last_node->dimensions));
+  geom->root[geom->size_nodes - 1].flags = flags;
+  return GEOARROW_OK;
 }
 
 static int coords_geometry(struct GeoArrowVisitor* v,

@@ -66,7 +66,7 @@ static inline GeoArrowErrorCode WKBReaderReadNodeCoordinates(
 
   if (n_coords > 0) {
     if (s->need_swapping) {
-      node->flags = GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN;
+      node->flags |= GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN;
     }
 
     for (uint32_t i = 0; i < coord_size_elements; i++) {
@@ -174,6 +174,8 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
         GEOARROW_RETURN_NOT_OK(GeoArrowGeometryAppendNodeInline(&s->geom, &ring));
         *ring = ring_template;
         ring->size = ring_size;
+        ring->flags =
+            i == 0 ? GEOARROW_GEOMETRY_NODE_FLAG_SHELL : GEOARROW_GEOMETRY_NODE_FLAG_HOLE;
 
         GEOARROW_RETURN_NOT_OK(
             WKBReaderReadNodeCoordinates(s, ring_size, coord_size_elements, ring, error));

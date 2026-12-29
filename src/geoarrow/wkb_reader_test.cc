@@ -473,6 +473,11 @@ TEST(WKBReaderTest, MixedEndianNestedCollection) {
     EXPECT_EQ(geom.root[6].flags, endian == GEOARROW_NATIVE_ENDIAN
                                       ? 0
                                       : GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN);
+    EXPECT_EQ(geom.root[4].flags, GEOARROW_GEOMETRY_NODE_FLAG_SHELL |
+                                      (other == GEOARROW_NATIVE_ENDIAN
+                                           ? 0
+                                           : GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN));
+    EXPECT_EQ(geom.root[5].flags, GEOARROW_GEOMETRY_NODE_FLAG_HOLE);
     EXPECT_DOUBLE_EQ(ReadNodeCoord(geom.root[1], 0, 0), 1);
     EXPECT_DOUBLE_EQ(ReadNodeCoord(geom.root[4], 1, 0), 4);
     EXPECT_DOUBLE_EQ(ReadNodeCoord(geom.root[6], 0, 1), 4);
@@ -483,7 +488,12 @@ TEST(WKBReaderTest, MixedEndianNestedCollection) {
     }
     EXPECT_EQ(wkb, original);
     ASSERT_EQ(GeoArrowGeometryDeepCopy(geom, &saved), GEOARROW_OK);
-    for (int64_t i = 0; i < saved.size_nodes; i++) EXPECT_EQ(saved.root[i].flags, 0);
+    const std::vector<uint8_t> expected_flags = {
+        0, 0, 0, 0, GEOARROW_GEOMETRY_NODE_FLAG_SHELL, GEOARROW_GEOMETRY_NODE_FLAG_HOLE,
+        0, 0};
+    for (int64_t i = 0; i < saved.size_nodes; i++) {
+      EXPECT_EQ(saved.root[i].flags, expected_flags[i]);
+    }
     WKXTester tester;
     EXPECT_EQ(tester.AsWKT(saved),
               "GEOMETRYCOLLECTION (POINT (1 2), GEOMETRYCOLLECTION (POLYGON ((0 0, 4 0, "
@@ -496,6 +506,62 @@ TEST(WKBReaderTest, MixedEndianNestedCollection) {
   GeoArrowWKBReaderReset(&reader);
   EXPECT_DOUBLE_EQ(ReadNodeCoord(saved.root[1], 0, 0), 1);
   GeoArrowGeometryReset(&saved);
+}
+
+TEST(WKBReaderTest, PolygonRingFlags) {
+  GeoArrowWKBReader reader;
+  ASSERT_EQ(GeoArrowWKBReaderInit(&reader), GEOARROW_OK);
+  GeoArrowGeometry saved;
+  ASSERT_EQ(GeoArrowGeometryInit(&saved), GEOARROW_OK);
+  const uint8_t shell = GEOARROW_GEOMETRY_NODE_FLAG_SHELL;
+  const uint8_t hole = GEOARROW_GEOMETRY_NODE_FLAG_HOLE;
+  const std::vector<uint8_t> roles = {0, 0, 0, shell, hole, hole, 0, shell, hole};
+  for (uint32_t dimension_code : {0, 1000, 2000, 3000}) {
+    for (uint8_t endian : {uint8_t(0), uint8_t(1)}) {
+      SCOPED_TRACE(dimension_code);
+      SCOPED_TRACE(endian);
+      int n_values = dimension_code == 0 ? 2 : (dimension_code == 3000 ? 4 : 3);
+      std::vector<uint8_t> wkb;
+      AppendWKBHeader(&wkb, dimension_code + 6, endian);
+      AppendWKBUInt32(&wkb, 3, endian);
+      for (uint32_t n_rings : {0, 3, 2}) {
+        AppendWKBHeader(&wkb, dimension_code + 3, endian);
+        AppendWKBUInt32(&wkb, n_rings, endian);
+        for (uint32_t i = 0; i < n_rings; i++) {
+          bool empty = n_rings == 3 && i != 1;
+          AppendWKBUInt32(&wkb, empty ? 0 : 4, endian);
+          if (!empty) {
+            for (const auto& xy : {std::vector<double>{0, 0}, {4, 0}, {0, 4}, {0, 0}}) {
+              auto coord = xy;
+              coord.resize(n_values, 1);
+              AppendWKBCoords(&wkb, coord, endian);
+            }
+          }
+        }
+      }
+
+      GeoArrowGeometryView geom;
+      ASSERT_EQ(
+          GeoArrowWKBReaderRead(&reader, {wkb.data(), static_cast<int64_t>(wkb.size())},
+                                &geom, nullptr),
+          GEOARROW_OK);
+      ASSERT_EQ(geom.size_nodes, static_cast<int64_t>(roles.size()));
+      for (int64_t i = 0; i < geom.size_nodes; i++) {
+        uint8_t expected = roles[i];
+        if ((i == 4 || i == 7 || i == 8) && endian != GEOARROW_NATIVE_ENDIAN) {
+          expected |= GEOARROW_GEOMETRY_NODE_FLAG_SWAP_ENDIAN;
+        }
+        EXPECT_EQ(geom.root[i].flags, expected);
+      }
+
+      ASSERT_EQ(GeoArrowGeometryDeepCopy(geom, &saved), GEOARROW_OK);
+      for (int64_t i = 0; i < saved.size_nodes; i++) {
+        EXPECT_EQ(saved.root[i].flags, roles[i]);
+      }
+    }
+  }
+  GeoArrowGeometryReset(&saved);
+  GeoArrowWKBReaderReset(&reader);
 }
 
 TEST(WKBReaderTest, OppositeEndianEmptyGeometries) {

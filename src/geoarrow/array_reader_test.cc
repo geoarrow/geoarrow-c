@@ -329,6 +329,137 @@ TEST(ArrayReaderTest, VisitLargeWKTGeometry) {
   GeoArrowGeometryReset(&geom);
 }
 
+TEST(ArrayReaderTest, PolygonRingFlags) {
+  WKXTester tester;
+  const uint8_t shell = GEOARROW_GEOMETRY_NODE_FLAG_SHELL;
+  const uint8_t hole = GEOARROW_GEOMETRY_NODE_FLAG_HOLE;
+  for (auto dimensions : {GEOARROW_DIMENSIONS_XY, GEOARROW_DIMENSIONS_XYZ,
+                          GEOARROW_DIMENSIONS_XYM, GEOARROW_DIMENSIONS_XYZM}) {
+    const std::string dims = dimensions == GEOARROW_DIMENSIONS_XY    ? ""
+                             : dimensions == GEOARROW_DIMENSIONS_XYZ ? " Z"
+                             : dimensions == GEOARROW_DIMENSIONS_XYM ? " M"
+                                                                     : " ZM";
+    const std::string extra = dimensions == GEOARROW_DIMENSIONS_XY     ? ""
+                              : dimensions == GEOARROW_DIMENSIONS_XYZM ? " 1 2"
+                                                                       : " 1";
+    const std::string ring =
+        "(0 0" + extra + ", 4 0" + extra + ", 0 4" + extra + ", 0 0" + extra + ")";
+    for (auto geometry_type :
+         {GEOARROW_GEOMETRY_TYPE_POLYGON, GEOARROW_GEOMETRY_TYPE_MULTIPOLYGON,
+          GEOARROW_GEOMETRY_TYPE_MULTILINESTRING}) {
+      const std::string name = geometry_type == GEOARROW_GEOMETRY_TYPE_POLYGON ? "POLYGON"
+                               : geometry_type == GEOARROW_GEOMETRY_TYPE_MULTIPOLYGON
+                                   ? "MULTIPOLYGON"
+                                   : "MULTILINESTRING";
+      std::string wkt;
+      std::vector<uint8_t> flags;
+      if (geometry_type == GEOARROW_GEOMETRY_TYPE_POLYGON) {
+        wkt = name + dims + " (EMPTY, " + ring + ", " + ring + ", EMPTY)";
+        flags = {0, shell, hole, hole, hole};
+      } else if (geometry_type == GEOARROW_GEOMETRY_TYPE_MULTIPOLYGON) {
+        wkt = name + dims + " (EMPTY, (EMPTY, " + ring + ", EMPTY), (" + ring + ", " +
+              ring + "))";
+        flags = {0, 0, 0, shell, hole, hole, 0, shell, hole};
+      } else {
+        wkt = name + dims + " (" + ring + ", EMPTY, " + ring + ")";
+        flags = {0, 0, 0, 0};
+      }
+      for (auto type :
+           {GEOARROW_TYPE_WKT, GEOARROW_TYPE_LARGE_WKT, GEOARROW_TYPE_WKT_VIEW,
+            GEOARROW_TYPE_WKB, GEOARROW_TYPE_LARGE_WKB, GEOARROW_TYPE_WKB_VIEW,
+            GeoArrowMakeType(geometry_type, dimensions, GEOARROW_COORD_TYPE_SEPARATE),
+            GeoArrowMakeType(geometry_type, dimensions,
+                             GEOARROW_COORD_TYPE_INTERLEAVED)}) {
+        SCOPED_TRACE(type);
+        SCOPED_TRACE(wkt);
+        const std::vector<std::string> values = {wkt, "null", name + dims + " EMPTY",
+                                                 wkt};
+        bool is_wkt = type == GEOARROW_TYPE_WKT || type == GEOARROW_TYPE_LARGE_WKT ||
+                      type == GEOARROW_TYPE_WKT_VIEW;
+        bool is_wkb = type == GEOARROW_TYPE_WKB || type == GEOARROW_TYPE_LARGE_WKB ||
+                      type == GEOARROW_TYPE_WKB_VIEW;
+        ArrowArray array;
+        if (is_wkt || is_wkb) {
+          ArrowSchema schema;
+          ASSERT_EQ(GeoArrowSchemaInitExtension(&schema, type), GEOARROW_OK);
+          ASSERT_EQ(ArrowArrayInitFromSchema(&array, &schema, nullptr), GEOARROW_OK);
+          ArrowSchemaRelease(&schema);
+          ASSERT_EQ(ArrowArrayStartAppending(&array), GEOARROW_OK);
+          for (const auto& value : values) {
+            if (value == "null") {
+              ASSERT_EQ(ArrowArrayAppendNull(&array, 1), GEOARROW_OK);
+            } else if (is_wkt) {
+              ASSERT_EQ(ArrowArrayAppendString(&array, ArrowCharView(value.c_str())),
+                        GEOARROW_OK);
+            } else {
+              auto wkb = tester.AsWKB(value);
+              ArrowBufferView bytes;
+              bytes.data.as_uint8 = wkb.data();
+              bytes.size_bytes = static_cast<int64_t>(wkb.size());
+              ASSERT_EQ(ArrowArrayAppendBytes(&array, bytes), GEOARROW_OK);
+            }
+          }
+          ASSERT_EQ(ArrowArrayFinishBuildingDefault(&array, nullptr), GEOARROW_OK);
+        } else {
+          GeoArrowArrayWriter writer;
+          ASSERT_EQ(GeoArrowArrayWriterInitFromType(&writer, type), GEOARROW_OK);
+          for (const auto& value : values) {
+            if (value == "null") {
+              ASSERT_EQ(GeoArrowArrayWriterAppendNull(&writer), GEOARROW_OK);
+            } else {
+              ASSERT_EQ(GeoArrowArrayWriterAppend(
+                            &writer, GeoArrowGeometryAsView(&tester.AsGeometry(value)),
+                            nullptr),
+                        GEOARROW_OK);
+            }
+          }
+          ASSERT_EQ(GeoArrowArrayWriterFinish(&writer, &array, nullptr), GEOARROW_OK);
+          GeoArrowArrayWriterReset(&writer);
+        }
+        GeoArrowArrayReader reader;
+        ASSERT_EQ(GeoArrowArrayReaderInitFromType(&reader, type), GEOARROW_OK);
+        ASSERT_EQ(GeoArrowArrayReaderSetArray(&reader, &array, nullptr), GEOARROW_OK);
+        struct Context {
+          const std::vector<uint8_t>* flags;
+          int index;
+        } context{&flags, 0};
+        auto callback = [](GeoArrowGeometryView geom, void* data, GeoArrowError*) {
+          auto ctx = static_cast<Context*>(data);
+          const std::vector<uint8_t> empty_flags{0};
+          const auto& expected =
+              ctx->index == 0 || ctx->index == 3 ? *ctx->flags : empty_flags;
+          ctx->index++;
+          EXPECT_EQ(geom.size_nodes, static_cast<int64_t>(expected.size()));
+          if (geom.size_nodes != static_cast<int64_t>(expected.size())) return EINVAL;
+          for (int64_t i = 0; i < geom.size_nodes; i++) {
+            EXPECT_EQ(geom.root[i].flags, expected[i]);
+          }
+          return GEOARROW_OK;
+        };
+        ASSERT_EQ(
+            GeoArrowArrayReaderVisitGeometry(&reader, 0, 4, callback, &context, nullptr),
+            GEOARROW_OK);
+        EXPECT_EQ(context.index, 4);
+
+        // Scalar native access uses the same flags, including empty rings.
+        if (GeoArrowGeometryTypeFromType(type) == geometry_type) {
+          const GeoArrowArrayView* view;
+          ASSERT_EQ(GeoArrowArrayReaderArrayView(&reader, &view), GEOARROW_OK);
+          GeoArrowGeometry geom;
+          ASSERT_EQ(GeoArrowGeometryInit(&geom), GEOARROW_OK);
+          ASSERT_EQ(GeoArrowArrayViewGetGeometry(view, 0, &geom), GEOARROW_OK);
+          context.index = 0;
+          EXPECT_EQ(callback(GeoArrowGeometryAsView(&geom), &context, nullptr),
+                    GEOARROW_OK);
+          GeoArrowGeometryReset(&geom);
+        }
+        GeoArrowArrayReaderReset(&reader);
+        ArrowArrayRelease(&array);
+      }
+    }
+  }
+}
+
 TEST(ArrayReaderTest, GeometryCallbackControlFlow) {
   for (auto type : {GEOARROW_TYPE_WKT, GEOARROW_TYPE_WKB, GEOARROW_TYPE_POINT}) {
     WKXTester tester;
