@@ -103,7 +103,7 @@ TEST(WKBReaderTest, WKBReaderTestPointInvalid) {
 
   EXPECT_THROW(tester.AsWKB(bad_point), WKXTestException);
   EXPECT_EQ(tester.LastErrorMessage(),
-            "Expected valid geometry type code but found 257 at byte 1");
+            "Expected valid geometry type code but found 16843009 at byte 1");
 }
 
 TEST(WKBReaderTest, WKBReaderTestPointBigEndian) {
@@ -317,6 +317,34 @@ TEST(WKBReaderTest, WKBReaderTestTruncatedBuffers) {
         GeoArrowWKBReaderRead(&reader, {wkb.data(), static_cast<int64_t>(wkb.size())},
                               &geometry, nullptr),
         GEOARROW_OK);
+  }
+  GeoArrowWKBReaderReset(&reader);
+}
+
+TEST(WKBReaderTest, RejectsMalformedGeometryHeadersAndTrailingBytes) {
+  // Little-endian GEOMETRYCOLLECTION EMPTY.
+  const std::vector<uint8_t> empty = {1, 7, 0, 0, 0, 0, 0, 0, 0};
+  auto invalid_endian = empty;
+  invalid_endian[0] = 2;
+  // Encode the type in big endian so that only the byte-order marker is invalid.
+  invalid_endian[1] = 0;
+  invalid_endian[4] = 7;
+  auto unknown_type = empty;
+  unknown_type[3] = 1;
+  auto trailing = empty;
+  trailing.push_back(0);
+
+  struct GeoArrowWKBReader reader;
+  ASSERT_EQ(GeoArrowWKBReaderInit(&reader), GEOARROW_OK);
+  struct GeoArrowGeometryView geometry;
+  // A MultiPolygon containing an empty GeometryCollection.
+  std::vector<uint8_t> wrong_child = {1, 6, 0, 0, 0, 1, 0, 0, 0};
+  wrong_child.insert(wrong_child.end(), empty.begin(), empty.end());
+  for (const auto& wkb : {invalid_endian, unknown_type, trailing, wrong_child}) {
+    EXPECT_EQ(
+        GeoArrowWKBReaderRead(&reader, {wkb.data(), static_cast<int64_t>(wkb.size())},
+                              &geometry, nullptr),
+        EINVAL);
   }
   GeoArrowWKBReaderReset(&reader);
 }
