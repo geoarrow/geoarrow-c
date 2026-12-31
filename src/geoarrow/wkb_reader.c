@@ -21,6 +21,11 @@ struct WKBReaderPrivate {
 static inline int WKBReaderReadEndian(struct WKBReaderPrivate* s,
                                       struct GeoArrowError* error) {
   if (s->size_bytes > 0) {
+    if (s->data[0] > 1) {
+      GeoArrowErrorSet(error, "Expected byte order 0 or 1 at byte %ld",
+                       (long)(s->data - s->data0));
+      return EINVAL;
+    }
     s->need_swapping = s->data[0] != GEOARROW_NATIVE_ENDIAN;
     s->data++;
     s->size_bytes--;
@@ -88,6 +93,7 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
   const uint8_t* data_at_geom_type = s->data;
   NANOARROW_RETURN_NOT_OK(WKBReaderReadUInt32(s, &geometry_type, error));
 
+  uint32_t type_word = geometry_type;
   int has_z = 0;
   int has_m = 0;
 
@@ -108,7 +114,7 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
     NANOARROW_RETURN_NOT_OK(WKBReaderReadUInt32(s, &embedded_srid, error));
   }
 
-  geometry_type = geometry_type & 0x0000ffff;
+  geometry_type = geometry_type & ~(EWKB_Z_BIT | EWKB_M_BIT | EWKB_SRID_BIT);
 
   // Handle ISO X000 geometry types
   if (geometry_type >= 3000) {
@@ -201,7 +207,7 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
     default:
       GeoArrowErrorSet(error,
                        "Expected valid geometry type code but found %u at byte %ld",
-                       (unsigned int)geometry_type, (long)(data_at_geom_type - s->data0));
+                       (unsigned int)type_word, (long)(data_at_geom_type - s->data0));
       return EINVAL;
   }
 
@@ -265,6 +271,12 @@ GeoArrowErrorCode GeoArrowWKBReaderRead(struct GeoArrowWKBReader* reader,
 
   // Read
   GEOARROW_RETURN_NOT_OK(WKBReaderReadNodeGeometry(s, node, error));
+
+  if (s->size_bytes != 0) {
+    GeoArrowErrorSet(error, "Unexpected trailing data at byte %ld",
+                     (long)(s->data - s->data0));
+    return EINVAL;
+  }
 
   // Populate output on success
   *out = GeoArrowGeometryAsView(&s->geom);
