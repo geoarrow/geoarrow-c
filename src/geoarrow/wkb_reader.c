@@ -87,7 +87,7 @@ static inline GeoArrowErrorCode WKBReaderReadNodeCoordinates(
 
 static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
     struct WKBReaderPrivate* s, struct GeoArrowGeometryNode* node,
-    enum GeoArrowGeometryType expected_type, struct GeoArrowError* error) {
+    struct GeoArrowError* error) {
   NANOARROW_RETURN_NOT_OK(WKBReaderReadEndian(s, error));
   uint32_t geometry_type;
   const uint8_t* data_at_geom_type = s->data;
@@ -127,13 +127,6 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
   } else if (geometry_type >= 1000) {
     geometry_type = geometry_type - 1000;
     has_z = 1;
-  }
-
-  if (expected_type != GEOARROW_GEOMETRY_TYPE_GEOMETRY &&
-      geometry_type != (uint32_t)expected_type) {
-    GeoArrowErrorSet(error, "Expected child geometry type %d at byte %ld",
-                     (int)expected_type, (long)(data_at_geom_type - s->data0));
-    return EINVAL;
   }
 
   // Read the number of coordinates/rings/parts
@@ -203,17 +196,12 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
         return ENOTSUP;
       }
 
-      enum GeoArrowGeometryType child_type = GEOARROW_GEOMETRY_TYPE_GEOMETRY;
-      if (geometry_type != GEOARROW_GEOMETRY_TYPE_GEOMETRYCOLLECTION) {
-        // WKB types 4, 5, 6 contain types 1, 2, 3 respectively.
-        child_type = (enum GeoArrowGeometryType)(geometry_type - 3);
-      }
       uint8_t child_level = node->level + 1;
       struct GeoArrowGeometryNode* child;
       for (uint32_t i = 0; i < size; i++) {
         GEOARROW_RETURN_NOT_OK(GeoArrowGeometryAppendNodeInline(&s->geom, &child));
         child->level = child_level;
-        GEOARROW_RETURN_NOT_OK(WKBReaderReadNodeGeometry(s, child, child_type, error));
+        GEOARROW_RETURN_NOT_OK(WKBReaderReadNodeGeometry(s, child, error));
       }
       break;
     default:
@@ -282,8 +270,7 @@ GeoArrowErrorCode GeoArrowWKBReaderRead(struct GeoArrowWKBReader* reader,
   node->level = 0;
 
   // Read
-  GEOARROW_RETURN_NOT_OK(
-      WKBReaderReadNodeGeometry(s, node, GEOARROW_GEOMETRY_TYPE_GEOMETRY, error));
+  GEOARROW_RETURN_NOT_OK(WKBReaderReadNodeGeometry(s, node, error));
 
   if (s->size_bytes != 0) {
     GeoArrowErrorSet(error, "Unexpected trailing data at byte %ld",

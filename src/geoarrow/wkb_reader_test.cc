@@ -337,15 +337,26 @@ TEST(WKBReaderTest, RejectsMalformedGeometryHeadersAndTrailingBytes) {
   struct GeoArrowWKBReader reader;
   ASSERT_EQ(GeoArrowWKBReaderInit(&reader), GEOARROW_OK);
   struct GeoArrowGeometryView geometry;
-  // A MultiPolygon containing an empty GeometryCollection.
-  std::vector<uint8_t> wrong_child = {1, 6, 0, 0, 0, 1, 0, 0, 0};
-  wrong_child.insert(wrong_child.end(), empty.begin(), empty.end());
-  for (const auto& wkb : {invalid_endian, unknown_type, trailing, wrong_child}) {
+  for (const auto& wkb : {invalid_endian, unknown_type, trailing}) {
     EXPECT_EQ(
         GeoArrowWKBReaderRead(&reader, {wkb.data(), static_cast<int64_t>(wkb.size())},
                               &geometry, nullptr),
         EINVAL);
   }
+  GeoArrowWKBReaderReset(&reader);
+}
+
+TEST(WKBReaderTest, PreservesMismatchedCollectionChild) {
+  const std::vector<uint8_t> wkb = {1, 6, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 0, 0, 0, 0};
+  struct GeoArrowWKBReader reader;
+  ASSERT_EQ(GeoArrowWKBReaderInit(&reader), GEOARROW_OK);
+  struct GeoArrowGeometryView geometry;
+  ASSERT_EQ(GeoArrowWKBReaderRead(&reader, {wkb.data(), static_cast<int64_t>(wkb.size())},
+                                  &geometry, nullptr),
+            GEOARROW_OK);
+  ASSERT_EQ(geometry.size_nodes, 2);
+  EXPECT_EQ(geometry.root[0].geometry_type, GEOARROW_GEOMETRY_TYPE_MULTIPOLYGON);
+  EXPECT_EQ(geometry.root[1].geometry_type, GEOARROW_GEOMETRY_TYPE_GEOMETRYCOLLECTION);
   GeoArrowWKBReaderReset(&reader);
 }
 
