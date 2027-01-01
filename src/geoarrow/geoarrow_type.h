@@ -274,6 +274,8 @@ struct ArrowArrayStream {
   _GEOARROW_MAKE_NAME(GEOARROW_NAMESPACE, GeoArrowWKBReaderVisit)
 #define GeoArrowWKBReaderRead \
   _GEOARROW_MAKE_NAME(GEOARROW_NAMESPACE, GeoArrowWKBReaderRead)
+#define GeoArrowWKBReaderLastSRID \
+  _GEOARROW_MAKE_NAME(GEOARROW_NAMESPACE, GeoArrowWKBReaderLastSRID)
 #define GeoArrowWKBReaderReset \
   _GEOARROW_MAKE_NAME(GEOARROW_NAMESPACE, GeoArrowWKBReaderReset)
 #define GeoArrowArrayReaderInitFromType \
