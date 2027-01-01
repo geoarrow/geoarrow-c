@@ -742,7 +742,7 @@ GeoArrowErrorCode GeoArrowWKBReaderRead(struct GeoArrowWKBReader* reader,
 /// Sets srid_out to the SRID embedded in the outermost geometry or 0 if there was
 /// none. SRIDs embedded in child geometries are ignored. Returns EINVAL if the reader
 /// has not read a geometry or if the last read failed.
-GeoArrowErrorCode GeoArrowWKBReaderReadSRID(struct GeoArrowWKBReader* reader,
+GeoArrowErrorCode GeoArrowWKBReaderLastSRID(struct GeoArrowWKBReader* reader,
                                             uint32_t* srid_out);
 
 /// \brief Free resources held by a GeoArrowWKBWriter

@@ -106,7 +106,7 @@ static inline GeoArrowErrorCode WKBReaderReadNodeGeometry(
     // We don't fail here because it's hard to work around if a user somehow
     // has embedded srid but still wants the data and doesn't have another way
     // to convert. The SRID of the outer geometry is available from
-    // GeoArrowWKBReaderReadSRID().
+    // GeoArrowWKBReaderLastSRID().
     uint32_t embedded_srid;
     NANOARROW_RETURN_NOT_OK(WKBReaderReadUInt32(s, &embedded_srid, error));
     if (node->level == 0) {
@@ -282,7 +282,7 @@ GeoArrowErrorCode GeoArrowWKBReaderRead(struct GeoArrowWKBReader* reader,
   return GEOARROW_OK;
 }
 
-GeoArrowErrorCode GeoArrowWKBReaderReadSRID(struct GeoArrowWKBReader* reader,
+GeoArrowErrorCode GeoArrowWKBReaderLastSRID(struct GeoArrowWKBReader* reader,
                                             uint32_t* srid_out) {
   struct WKBReaderPrivate* s = (struct WKBReaderPrivate*)reader->private_data;
   if (!s->has_geometry) {

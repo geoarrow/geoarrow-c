@@ -152,7 +152,7 @@ TEST(WKBReaderTest, WKBReaderTestPointEWKB) {
   EXPECT_EQ(tester.AsWKT(point_zms), "POINT ZM (30 10 12 14)");
 }
 
-TEST(WKBReaderTest, WKBReaderTestReadSRID) {
+TEST(WKBReaderTest, WKBReaderTestLastSRID) {
   // SRID=4326;POINT (30 10) in both byte orders
   std::vector<uint8_t> point_le({0x01, 0x01, 0x00, 0x00, 0x20, 0xe6, 0x10, 0x00, 0x00,
                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3e, 0x40, 0x00,
@@ -172,7 +172,7 @@ TEST(WKBReaderTest, WKBReaderTestReadSRID) {
   ASSERT_EQ(GeoArrowWKBReaderInit(&reader), GEOARROW_OK);
 
   uint32_t srid = 1234;
-  EXPECT_EQ(GeoArrowWKBReaderReadSRID(&reader, &srid), EINVAL);
+  EXPECT_EQ(GeoArrowWKBReaderLastSRID(&reader, &srid), EINVAL);
 
   // An SRID must not be carried over to the next geometry
   struct GeoArrowGeometryView geometry;
@@ -184,7 +184,7 @@ TEST(WKBReaderTest, WKBReaderTestReadSRID) {
                   &reader, {item.first.data(), static_cast<int64_t>(item.first.size())},
                   &geometry, nullptr),
               GEOARROW_OK);
-    ASSERT_EQ(GeoArrowWKBReaderReadSRID(&reader, &srid), GEOARROW_OK);
+    ASSERT_EQ(GeoArrowWKBReaderLastSRID(&reader, &srid), GEOARROW_OK);
     EXPECT_EQ(srid, item.second);
   }
 
@@ -192,7 +192,7 @@ TEST(WKBReaderTest, WKBReaderTestReadSRID) {
   srid = 1234;
   ASSERT_EQ(GeoArrowWKBReaderRead(&reader, {point_le.data(), 9}, &geometry, nullptr),
             EINVAL);
-  EXPECT_EQ(GeoArrowWKBReaderReadSRID(&reader, &srid), EINVAL);
+  EXPECT_EQ(GeoArrowWKBReaderLastSRID(&reader, &srid), EINVAL);
   EXPECT_EQ(srid, 1234);
 
   GeoArrowWKBReaderReset(&reader);
